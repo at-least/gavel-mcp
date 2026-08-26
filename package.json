@@ -1,0 +1,27 @@
+{
+  "name": "gavel-mcp",
+  "version": "0.4.0",
+  "description": "gavel acceptance oracle as an MCP server — cold-run acceptance commands, exit code is the arbiter",
+  "type": "module",
+  "bin": {
+    "gavel-mcp": "dist/index.js"
+  },
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "tsx --test src/runner.test.ts src/mutate.test.ts src/lint.test.ts",
+    "prepare": "npm run build"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.16.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.5.0"
+  }
+}
