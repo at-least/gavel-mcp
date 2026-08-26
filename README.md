@@ -151,9 +151,14 @@ file mutated — rerun the gate or `git restore`.
 
 ```
 npm install
-npm test       # node:test via tsx (28 tests)
+npm test       # node:test via tsx (37 tests)
 npm run build  # tsc → dist/
 ```
+
+Layout: `src/index.ts` is the thin stdio bootstrap; the MCP surface
+(`buildServer`) lives in `src/server.ts` so tests can drive it
+in-process over `InMemoryTransport` plus one cold stdio smoke via
+tsx. The manual smoke below is the same exchange the stdio test runs.
 
 Manual smoke (MCP stdio is newline-delimited JSON):
 

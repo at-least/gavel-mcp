@@ -157,12 +157,23 @@ export async function runVerify(
     output: why,
   });
 
-  let candidates: Mutant[];
+  const mutants = await collectMutants(repo);
+  if (typeof mutants === "string") return abstain(mutants);
+
+  const gate = await gateLoop(repo, sample(mutants, k), runAcc);
+  return summarize(cleanInfo, runs, gate);
+}
+
+// collectMutants reads the uncommitted work and returns the candidate
+// lines to mutate. A string return is an abstention reason: no HEAD
+// baseline to diff against, a git read failure, or nothing semantic
+// to mutate — the gate cannot run, which is not a verdict.
+async function collectMutants(repo: string): Promise<Mutant[] | string> {
   try {
     // A HEAD commit is required: the diff is work-vs-last-commit.
     await git(repo, ["rev-parse", "--verify", "HEAD"]);
   } catch {
-    return abstain("no HEAD baseline; skipped");
+    return "no HEAD baseline; skipped";
   }
   try {
     const diff = await git(repo, [
@@ -175,35 +186,52 @@ export async function runVerify(
     const untracked = (await git(repo, ["ls-files", "--others", "--exclude-standard"]))
       .split("\n")
       .filter(Boolean);
-    candidates = await collectCandidates(repo, diff, untracked);
+    const candidates = await collectCandidates(repo, diff, untracked);
+    return candidates.length === 0 ? "no candidates" : candidates;
   } catch (e) {
-    return abstain(`git read failed: ${emsg(e)}`);
+    return `git read failed: ${emsg(e)}`;
   }
-  if (candidates.length === 0) {
-    return abstain("no candidates");
-  }
-  candidates = sample(candidates, k);
+}
 
-  let killed = 0;
-  let flaky = 0;
-  const survivors: string[] = [];
-  const flakyEv: string[] = [];
-  let abort = "";
+interface GateOutcome {
+  killed: number;
+  flaky: number;
+  survivors: string[];
+  flakyEv: string[];
+  abort: string;
+}
 
+// gateLoop runs the two-run survivor protocol for each mutant: delete
+// the line, run the acceptance, confirm a first-run green once on the
+// same mutated tree, restore the original bytes. A restore failure
+// aborts the loop — continuing would measure the remaining mutants
+// against a mutated tree — but the tallies so far stand.
+async function gateLoop(
+  repo: string,
+  candidates: Mutant[],
+  runAcc: () => Promise<{ passed: boolean }>,
+): Promise<GateOutcome> {
+  const out: GateOutcome = {
+    killed: 0,
+    flaky: 0,
+    survivors: [],
+    flakyEv: [],
+    abort: "",
+  };
   for (const c of candidates) {
     const original = await applyMutant(repo, c);
     if (original === null) continue; // stale candidate or unwritable — skip
     const first = await runAcc();
     if (!first.passed) {
-      killed++;
+      out.killed++;
     } else {
       const confirm = await runAcc();
       if (confirm.passed) {
-        survivors.push(`${c.file}:${c.line}: ${c.content}`);
+        out.survivors.push(`${c.file}:${c.line}: ${c.content}`);
       } else {
-        killed++;
-        flaky++;
-        flakyEv.push(
+        out.killed++;
+        out.flaky++;
+        out.flakyEv.push(
           `${c.file}:${c.line}: ${c.content} [flaky acceptance — green, then red on the confirm re-run; counted as killed, not a coverage hole]`,
         );
       }
@@ -211,31 +239,25 @@ export async function runVerify(
     try {
       await writeFile(resolve(repo, c.file), original);
     } catch (e) {
-      // Continuing would measure the remaining mutants against a
-      // mutated tree. Survivors found so far are still conclusive.
-      abort = `restore failed: ${emsg(e)}`;
+      out.abort = `restore failed: ${emsg(e)}`;
       break;
     }
   }
-
-  return summarize(cleanInfo, runs, killed, survivors, flaky, flakyEv, abort);
+  return out;
 }
 
 function summarize(
   clean: VerifyResult["clean"],
   runs: number,
-  killed: number,
-  survivors: string[],
-  flaky: number,
-  flakyEv: string[],
-  why: string,
+  gate: GateOutcome,
 ): VerifyResult {
+  const { killed, flaky, survivors, flakyEv } = gate;
   const passed = survivors.length === 0;
   let output: string;
-  if (why && !passed) {
-    output = `restore failed after ${killed} killed / ${survivors.length} survivors: ${why}`;
-  } else if (why) {
-    output = `restore failed, gate aborted after ${killed} killed: ${why}`;
+  if (gate.abort && !passed) {
+    output = `restore failed after ${killed} killed / ${survivors.length} survivors: ${gate.abort}`;
+  } else if (gate.abort) {
+    output = `restore failed, gate aborted after ${killed} killed: ${gate.abort}`;
   } else if (flaky > 0) {
     output = `${killed} killed / ${survivors.length} survivors / ${flaky} flaky`;
   } else {
