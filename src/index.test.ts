@@ -45,12 +45,12 @@ const textOf = (r: ToolResult): string =>
 const scOf = (r: ToolResult): Record<string, unknown> =>
   r.structuredContent as Record<string, unknown>;
 
-test("exposes exactly the two oracle tools", async () => {
+test("exposes exactly one oracle tool", async () => {
   const client = await mcp();
   const { tools } = await client.listTools();
   assert.deepEqual(
-    tools.map((t) => t.name).sort(),
-    ["gavel_acceptance", "gavel_verify"],
+    tools.map((t) => t.name),
+    ["gavel_acceptance"],
   );
 });
 
@@ -107,16 +107,6 @@ test("missing cmd is a schema error — no receipt minted", async () => {
   assert.equal(r.isError, true);
   assert.match(textOf(r), /-32602.*cmd/);
   assert.equal(r.structuredContent, undefined); // no verdict exists for a non-call
-});
-
-test("gavel_verify surfaces a refused acceptance verbatim", async () => {
-  const client = await mcp();
-  // The refusal returns before any git read, so the default cwd
-  // (this package) is safe here.
-  const r = await call(client, "gavel_verify", { cmd: "true" });
-  assert.equal(scOf(r).passed, false);
-  assert.match(String(scOf(r).refused), /trivially true/);
-  assert.match(textOf(r), /refused/);
 });
 
 test("stdio smoke: cold JSON-RPC handshake over the wire", async () => {

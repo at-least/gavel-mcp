@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { lintAcceptance } from "./lint.js";
 import { runAcceptance } from "./runner.js";
-import { runVerify } from "./mutate.js";
 
 test("tautologies are refused", async () => {
   for (const cmd of ["true", ":", "exit 0", "exit 0;", "exit", "pass", "ok", "yes"]) {
@@ -43,12 +42,4 @@ test("runAcceptance refuses without executing", async () => {
   assert.equal(r.refused, "trivially true: true");
   assert.match(r.output, /refused/);
   assert.equal(r.durationMs, 0);
-});
-
-test("runVerify surfaces the refusal instead of 'red on clean tree'", async () => {
-  // The refusal returns before any git side effect, so the default
-  // cwd (this package, inside the gavel repo) is safe here.
-  const r = await runVerify("true");
-  assert.equal(r.passed, false);
-  assert.match(r.output, /refused/);
 });

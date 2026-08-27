@@ -1,9 +1,8 @@
 # gavel-mcp
 
-The gavel acceptance oracle as an MCP server: two tools that turn an
+The gavel acceptance oracle as an MCP server: one tool that turns an
 agent's "done" into a receipt. `gavel_acceptance` cold-runs a command
-and reports the exit code; `gavel_verify` mutation-gates the diff
-behind it. Exit code 0 is the only passing verdict.
+and reports the exit code. Exit code 0 is the only passing verdict.
 
 ## Setup
 
@@ -22,8 +21,10 @@ server can start.
 
 ### 2. Wire it into ZCode
 
-Workspace scope (recommended — versioned with the repo, auto-connected
-on session start). Create `<repo>/.zcode/config.json`:
+Two scopes; both auto-connect at session start.
+
+**Workspace scope** — versioned with the repo, shared with the team.
+Create `<repo>/.zcode/config.json`:
 
 ```json
 {
@@ -38,12 +39,21 @@ on session start). Create `<repo>/.zcode/config.json`:
 }
 ```
 
-- The path must be **absolute**.
-- User scope instead (applies to every workspace): put the same
-  `mcp.servers` object in `~/.zcode/cli/config.json`.
-- Once published to npm, replace the command with
-  `"command": "npx", "args": ["-y", "gavel-mcp"]`.
-- Any other MCP host works too; only the config shape differs.
+**User scope** — applies to every workspace. Put the same
+`mcp.servers` object in `~/.zcode/cli/config.json`, and pair it with
+the acceptance rule (section 5) in `~/.zcode/AGENTS.md` so every
+session knows when to call the tool, not just how.
+
+A user-scope install pins every workspace to this machine's build:
+
+- After changing `src/`, run `npm run build` — other sessions keep
+  loading the old `dist/` until you do.
+- Moving or deleting the repo directory breaks every session at once.
+
+Once published to npm, replace the command with
+`"command": "npx", "args": ["-y", "gavel-mcp"]` and the path
+dependency disappears. Any other MCP host works too; only the config
+shape differs.
 
 ### 3. Restart the session
 
@@ -52,36 +62,34 @@ not pick the server up.
 
 ### 4. Verify
 
-- ZCode: **Settings → MCP** shows `gavel` connected with two tools.
+- ZCode: **Settings → MCP** shows `gavel` connected.
 - Or simply ask the agent to call `gavel_acceptance` with
   `cmd: "test -d ."` — expect `verdict=pass exit=0`.
 
 ### 5. The rule (AGENTS.md)
 
-The tools are the structure; the rule tells the agent when to use
-them. Drop this into `<repo>/AGENTS.md`:
+The tool is the structure; the rule tells the agent when to use it.
+Drop this into `<repo>/AGENTS.md`:
 
 ```markdown
-## Acceptance (gavel oracle)
+## Acceptance
 
-- Before claiming any non-trivial change is done (behavior change, bug
-  fix, new feature):
-  1. Write one self-contained acceptance command that runs cold from
-     the repo root.
-  2. Call `gavel_acceptance` with it.
-  3. Done means exit code 0. Report the verdict and the command itself.
-- For high-stakes changes, escalate to `gavel_verify`.
-- Acceptance states intent (what should happen), never recapitulates
-  the implementation (what happens to happen).
-- Never substitute a description of test results for an actual run.
-- A refused command was never run; a skipped gate abstained — report
-  both verbatim, and never claim coverage from a skipped gate.
+- Done = `gavel_acceptance` returned exit 0. One self-contained
+  command, cold from the repo root; report the verdict and the
+  command itself — never a paraphrase of test results.
+- The command asserts intent (what should happen), not the
+  implementation.
+- `refused` means it never ran. Report it verbatim.
 ```
+
+For user-scope installs, the same block goes in `~/.zcode/AGENTS.md`
+instead — user instructions load first, so a repo's own AGENTS.md can
+still narrow the rule per project.
 
 ## The contract
 
 The oracle never trusts a paraphrased result — it runs the command
-itself, so a red acceptance cannot be narrated green. Three structural
+itself, so a red acceptance cannot be narrated green. Two structural
 layers, cheapest first:
 
 1. **Lint** (`src/lint.ts`): a command that cannot fail (`true`,
@@ -94,12 +102,8 @@ layers, cheapest first:
 2. **Cold run** (`src/runner.ts`): the command runs via the platform
    shell from the project root; exit code 0 is the only pass. Signal
    deaths report 128+signal, spawn failure -1, command-not-found 127.
-3. **Mutation gate** (`src/mutate.ts`): deletes added lines one at a
-   time and requires the acceptance to notice every deletion.
 
-Receipt semantics: `refused` = never executed; `skipped` = the gate
-abstained (no HEAD baseline, no candidates, git read failure) — an
-abstention, not an acquittal. Report both verbatim.
+Receipt semantics: `refused` = never executed. Report it verbatim.
 
 ## Tools
 
@@ -111,47 +115,18 @@ abstention, not an acquittal. Report both verbatim.
   longer than ~20 KB.
 - A timeout kills the whole process tree and fails the run.
 
-### `gavel_verify(cmd, cwd?, timeout_sec?, k?)`
-
-The mutation gate, redesigned for the oracle boundary (deliberately
-not a port of `gavel/mutate`). Flow:
-
-1. Re-runs the acceptance on the clean tree — must be green, else FAIL
-   without mutating.
-2. Reads the uncommitted work: tracked changes from `git diff HEAD`,
-   untracked files from `git ls-files --others`. **Git state is never
-   modified** — no staging, no checkout.
-3. Deletes one semantic added line at a time (docs, lockfiles, vendor
-   and generated code are skipped; evenly sampled up to `k`, default
-   8) and re-runs the acceptance for each mutant.
-4. Red on first run → killed. Green → confirm with one more run on the
-   same mutated tree: green twice → **survivor** (the acceptance does
-   not cover this line) → FAIL; green-then-red → **flaky** acceptance,
-   counted as killed and tallied separately.
-
-→ `{ passed, skipped, refused, clean_passed, clean_exit_code,
-  killed, survivors[], flaky, runs, output }`
-
-Every mutant is restored by writing the original bytes back
-(byte-exact, index untouched). A hard crash mid-gate can leave one
-file mutated — rerun the gate or `git restore`.
-
 ## Troubleshooting
 
 - **Server not connected** (Settings → MCP shows an error): the dist
   path is wrong or `npm run build` was skipped. The path must be
   absolute and point at `dist/index.js`.
 - **`exit_code: 127`**: the acceptance command itself was not found.
-- **`skipped="no HEAD baseline; skipped"`**: fresh repo with no commit
-  — there is nothing to diff against.
-- **`skipped="no candidates"`**: nothing semantic to mutate (comment-,
-  doc-, or deletion-only change). Legitimate abstention.
 
 ## Dev
 
 ```
 npm install
-npm test       # node:test via tsx (37 tests)
+npm test       # node:test via tsx (24 tests)
 npm run build  # tsc → dist/
 ```
 

@@ -1,6 +1,6 @@
 {
   "name": "gavel-mcp",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "gavel acceptance oracle as an MCP server — cold-run acceptance commands, exit code is the arbiter",
   "type": "module",
   "bin": {
