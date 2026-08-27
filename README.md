@@ -50,9 +50,21 @@ A user-scope install pins every workspace to this machine's build:
   loading the old `dist/` until you do.
 - Moving or deleting the repo directory breaks every session at once.
 
-Once published to npm, replace the command with
-`"command": "npx", "args": ["-y", "gavel-mcp"]` and the path
-dependency disappears. Any other MCP host works too; only the config
+Works from a git remote today — no registry needed. The `prepare`
+script builds `dist/` on install, so `npx` handles the rest:
+
+```json
+{
+  "command": "npx",
+  "args": ["-y", "github:newlix/gavel-mcp#v0.5.0"]
+}
+```
+
+Pin a tag (`#v0.5.0`) to make the npx cache stable; without one you
+track the default branch and cache refresh is at npx's discretion.
+First start on a machine pays a one-time clone + install + build.
+Once published to npm, `["-y", "gavel-mcp"]` is equivalent and skips
+the git requirement. Any other MCP host works too; only the config
 shape differs.
 
 ### 3. Restart the session
